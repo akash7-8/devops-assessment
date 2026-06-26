@@ -1,0 +1,49 @@
+name: Deploy to AWS EC2
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  deploy:
+    name: Deploy Application
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Get short commit SHA
+        id: vars
+        run: echo "SHA=$(echo $GITHUB_SHA | cut -c1-7)" >> $GITHUB_OUTPUT
+
+      - name: Deploy to EC2 via SSH
+        uses: appleboy/ssh-action@v1.0.0
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            # Load nvm so node and pm2 are available
+            export NVM_DIR="$HOME/.nvm"
+            [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
+
+            # Pull latest code
+            cd ~/app
+            git pull origin main || true
+
+            # Update version file with commit SHA and timestamp
+            echo "v1.0.${{ github.run_number }}-${{ steps.vars.outputs.SHA }}" > ~/app/version.txt
+
+            # Install any new dependencies
+            npm install --production
+
+            # Restart app
+            pm2 restart dashboard || pm2 start index.js --name "dashboard"
+            pm2 save
+
+      - name: Verify deployment
+        run: |
+          sleep 5
+          curl -f http://${{ secrets.EC2_HOST }}/api/health || exit 1
